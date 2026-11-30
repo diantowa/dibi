@@ -58,7 +58,8 @@ Budget (checked by `scripts/measure-memory.sh`, which fails above it):
 - Memory: `cargo build --release -p dibi-app && scripts/measure-memory.sh` (needs xvfb, xdotool and a CrateDB with `doc.demo_people`)
 - Lint: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets`
 - Release: set `version` in `Cargo.toml`, commit, push a tag `v<version>`; `.github/workflows/release.yml` builds macOS and Windows and publishes the release
-  (a pre-release while 0.x). The macOS bundle alone: `scripts/package-macos.sh` (output in `dist/`).
+  (a pre-release while 0.x); run it by hand with `tag` to rebuild the files of an existing release. The macOS `.dmg` alone:
+  `scripts/package-macos.sh` (output in `dist/`); the Windows installer is `scripts/dibi-setup.iss` (Inno Setup).
 
 ## Huge tables (tall and wide)
 

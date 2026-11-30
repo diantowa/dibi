@@ -6,7 +6,8 @@ Nothing under Proposed or Open is binding. Product stance: `docs/PRODUCT.md`.
 ## Decided
 
 - **0.x is a free beta** (2026-11-30): nothing is sold before 1.0; the goal of every 0.x release is feedback from users (GitHub issues, templates
-  "Bug" and "Feedback"). Releases are GitHub pre-releases for macOS (universal `.app`, ad-hoc signed) and Windows (x86_64 `.exe`), built by
+  "Bug" and "Feedback"). Releases are GitHub pre-releases for macOS (universal `.app` in a `.dmg`, ad-hoc signed) and Windows (x86_64 installer
+  `setup.exe`, Inno Setup, per-user install without administrator rights; an `.msi` waits until companies deploy DiBi), built by
   `.github/workflows/release.yml` on a `v*` tag, at no cost: no Apple Developer ID and no Windows code-signing certificate yet, so the first
   launch needs "Open Anyway" (macOS) or "Run anyway" (SmartScreen), explained in `README.md`. Paid signing can be added later without changing the build.
 - **Name**: the project is **DiBi** (ディービー). It ships as `dibi-cli` and `dibi-app` over one engine. Crates `dibi-db`, `dibi-core`, `apps/dibi-app`

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds DiBi.app for macOS as one universal binary (Apple Silicon + Intel), signs it ad hoc and zips it into dist/.
+# Builds DiBi.app for macOS as one universal binary (Apple Silicon + Intel), signs it ad hoc and puts it in a
+# disk image (dist/DiBi-<version>-macos-universal.dmg) with an Applications link to drag it onto.
 # Ad hoc signing is free and needs no Apple account; the first launch of a downloaded copy still asks for "Open Anyway"
 # (README.md). A Developer ID signature and notarization can be added here later without changing the build.
 #
@@ -49,6 +50,18 @@ codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 lipo -info "$APP/Contents/MacOS/dibi-app"
 
-ZIP="dist/DiBi-$VERSION-macos-universal.zip"
-ditto -c -k --keepParent "$APP" "$ZIP"
-echo "$ZIP"
+# The disk image shows DiBi.app next to a link to /Applications: the usual "drag to install".
+STAGE=dist/dmg
+mkdir -p "$STAGE"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+DMG="dist/DiBi-$VERSION-macos-universal.dmg"
+# hdiutil sometimes fails with "Resource busy" on CI machines; a retry is enough.
+for attempt in 1 2 3; do
+  hdiutil create -volname "DiBi $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" && break
+  [ "$attempt" = 3 ] && exit 1
+  sleep 5
+done
+rm -rf "$STAGE"
+hdiutil verify "$DMG"
+echo "$DMG"

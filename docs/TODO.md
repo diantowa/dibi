@@ -37,8 +37,8 @@ lost-connection recovery). 164 tests, most of them against live servers; what th
   used by a person. `tunnel.rs` shells out to `ssh` (Windows has OpenSSH, untested); the smoke scripts are Linux-only.
 - [ ] CI: build and unit tests on macOS and Windows run on every push (`release.yml`). Still to add: fmt, clippy, `DIBI_REQUIRE_DB=1 cargo test` with
   PostgreSQL and CrateDB service containers, the size and memory budget checks.
-- [ ] Packaging: a `v*` tag publishes a macOS universal `.app` (zip, ad hoc signed, `scripts/package-macos.sh`) and a Windows `.exe` (zip). Still to do:
-  an icon, Linux (AppImage/deb), dmg/msi installers, Developer ID signing and notarization, Windows code signing, Homebrew tap / Scoop / winget.
+- [ ] Packaging: a `v*` tag publishes a macOS universal `.app` in a `.dmg` (ad hoc signed, `scripts/package-macos.sh`) and a Windows installer
+  (`setup.exe`, Inno Setup, per user, `scripts/dibi-setup.iss`). Still to do: an icon, Linux (AppImage/deb), an `.msi` for company deployment, Developer ID signing and notarization, Windows code signing, Homebrew tap / Scoop / winget.
 - [ ] Accessibility: `accesskit` is off for memory; measure its cost and decide.
 - [ ] **Engine as its own repo/binary**: a headless engine artifact (CLI or library target) so the 12 MiB budget can be measured for the engine alone, then move `dibi-db` + `dibi-core` to a separate installable repository; the GUI and a later TUI depend on it. Needs the `Connection` trait below and no `egui` types anywhere in the engine (true today). The worker (`apps/dibi-app/src/worker.rs`, command/event channel over Tokio) is the natural seam to move into the engine.
 - [ ] **Drivers as plugins** (Dibi's plan): `dibi-api` (traits + shared types), one crate per driver (`pgwire` shared by `postgres` and `cratedb`; `mariadb` separate so its ~1.3 MiB stays opt-in), a `dibi` facade whose default features bundle all three, explicit registration (no global magic). Prerequisites: the `Connection` trait below, quoting per dialect (`quote_ident` is hard-coded to double quotes), CrateDB write rules behind the driver. Do it inside this workspace first, then move to Dibi.

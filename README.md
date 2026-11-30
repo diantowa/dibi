@@ -23,21 +23,22 @@ Get the latest build from [Releases](https://github.com/diantowa/dibi/releases):
 
 | System | File |
 |---|---|
-| macOS 11 or newer (Apple Silicon and Intel) | `DiBi-<version>-macos-universal.zip` |
-| Windows 10/11, 64-bit | `DiBi-<version>-windows-x86_64.zip` |
+| macOS 11 or newer (Apple Silicon and Intel) | `DiBi-<version>-macos-universal.dmg` |
+| Windows 10/11, 64-bit | `DiBi-<version>-windows-x86_64-setup.exe` |
 
 The beta builds are not signed with a paid certificate yet, so each system asks once before the first launch:
 
 **macOS**
-1. Unzip and move `DiBi.app` to `Applications`.
+1. Open the `.dmg` and drag `DiBi` onto `Applications`.
 2. Open it. macOS says it cannot verify the developer; click **Done**.
 3. Open **System Settings → Privacy & Security**, scroll down to the message about DiBi and click **Open Anyway**, then confirm.
 
 Or, from Terminal: `xattr -dr com.apple.quarantine /Applications/DiBi.app`
 
 **Windows**
-1. Unzip and run `dibi-app.exe`.
-2. If SmartScreen says "Windows protected your PC", click **More info → Run anyway**.
+1. Run the setup file. If SmartScreen says "Windows protected your PC", click **More info → Run anyway**.
+2. The installer needs no administrator rights: it installs for your user, adds DiBi to the Start menu, and can be removed in
+   **Settings → Apps**. Your saved connections (`%APPDATA%\dibi`) stay when you uninstall.
 
 Windows builds are new: if something does not work there, please [open an issue](https://github.com/diantowa/dibi/issues/new/choose).
 
