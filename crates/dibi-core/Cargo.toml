@@ -1,0 +1,12 @@
+[package]
+name = "dibi-core"
+description = "Business logic of DiBi: saved connections, password vault, export, SQL safety checks, imports. No UI dependencies."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dibi-db = { path = "../dibi-db" }
+# Already linked for TLS by dibi-db; used here only for the AES-GCM password vault (src/vault.rs).
+ring = "0.17"

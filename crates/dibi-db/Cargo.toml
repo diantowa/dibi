@@ -1,0 +1,28 @@
+[package]
+name = "dibi-db"
+description = "Database connections for DiBi: schema discovery, paged reads, bounded SQL execution."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# One feature per driver; a build can leave out the databases it does not need.
+default = ["postgres", "cratedb"]
+postgres = []
+cratedb = []
+
+[dependencies]
+tokio-postgres = { version = "0.7", features = ["runtime"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+anyhow = "1"
+# TLS for servers that require it. `ring` as the crypto provider avoids a C build, and only the pieces
+# needed to connect are enabled; see docs/performance.md for what this cost in binary size.
+tokio-postgres-rustls = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+rustls-pemfile = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

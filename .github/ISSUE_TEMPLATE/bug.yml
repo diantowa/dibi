@@ -1,0 +1,36 @@
+name: Bug
+description: Something does not work, crashes, or shows the wrong data.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what DiBi did instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DiBi version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options: [macOS (Apple Silicon), macOS (Intel), Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database and version
+      placeholder: PostgreSQL 16, CrateDB 6.5
+  - type: textarea
+    id: log
+    attributes:
+      label: Error text or log
+      description: The server's message, or the lines from the console Log. Remove passwords and private data first.
+      render: text

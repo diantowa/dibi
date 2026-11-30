@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = ["crates/dibi-db", "crates/dibi-core", "apps/dibi-app"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+# Size budget (CLAUDE.md): the 12 MiB ceiling is for the *engine* (dibi-db + dibi-core and what they pull in), not for the
+# GUI. A panic ends the process instead of unwinding (no code uses `catch_unwind`; -12% on the whole binary, measured).
+# The engine crates are built for size (-29% with everything at "s"); the GUI crates and egui stay at opt-level 3
+# so drawing and scrolling keep their speed.
+[profile.release.package.dibi-db]
+opt-level = "s"
+[profile.release.package.dibi-core]
+opt-level = "s"
+[profile.release.package.tokio-postgres]
+opt-level = "s"
+[profile.release.package.postgres-protocol]
+opt-level = "s"
+[profile.release.package.postgres-types]
+opt-level = "s"
+[profile.release.package.tokio-postgres-rustls]
+opt-level = "s"
+[profile.release.package.rustls]
+opt-level = "s"
+[profile.release.package.ring]
+opt-level = "s"
+[profile.release.package.tokio]
+opt-level = "s"

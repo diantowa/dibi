@@ -1,0 +1,16 @@
+name: Feedback or idea
+description: Something is missing, slow, or hard to use; or you want DiBi to do something new.
+labels: [feedback]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Your feedback
+      description: What you were trying to do, and what got in the way. A comparison with the tool you use today (DBeaver, TablePlus, DataGrip...) helps.
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database you use
+      placeholder: PostgreSQL, CrateDB, MariaDB...

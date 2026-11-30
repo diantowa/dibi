@@ -1,0 +1,18 @@
+[package]
+name = "dibi-app"
+description = "DiBi: a native database client built on egui."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dibi-app"
+path = "src/main.rs"
+
+[dependencies]
+dibi-db = { path = "../../crates/dibi-db" }
+dibi-core = { path = "../../crates/dibi-core" }
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11", "wayland"] }
+tokio = { version = "1", features = ["rt", "macros", "sync"] }
+anyhow = "1"
