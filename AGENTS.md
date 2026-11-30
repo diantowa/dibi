@@ -22,7 +22,7 @@ DiBi is **one app** in a family. **Focus on DiBi**: do not start work in the oth
 
 ## Architecture direction: engine, TUI, GUI
 
-Like herdr: one **engine** (`dibi-db` + `dibi-core`) and separate front ends over it. Today the only front end is the egui GUI (`apps/dibi-app`); a **TUI** is planned. The engine is meant to become its own installable repository that any front end depends on, so:
+One **engine** (`dibi-db` + `dibi-core`) and separate front ends over it. Today the only front end is the egui GUI (`apps/dibi-app`); a **TUI** is planned. The engine is meant to become its own installable repository that any front end depends on, so:
 
 - The engine never depends on a front end, and never learns which one is calling. No egui/eframe/ratatui type, no window, no UI thread in it.
 - Everything a front end needs (connect, browse, edit, export, import, vault) is a function or trait in the engine. A front end only draws and forwards input; if a second front end would have to copy a rule, that rule is in the wrong crate.
@@ -94,26 +94,27 @@ Both go through the PostgreSQL wire protocol (`tokio-postgres`, simple query). D
 
 Settings, file format, what each setting does and how it was verified: `docs/connections.md`. Rules:
 
-- `config.rs` is the model and the file format; `connections.rs` is the manager UI (list, picker, form, import); `welcome.rs` draws the connection sidebar (search control, grouped list), the start panel (mark, New connection, Import) and the picker; `titlebar.rs` is the macOS title bar the app draws itself (traffic lights float over the first row of every screen); `tunnel.rs` runs the system `ssh`. Passwords are saved only when the user ticks "Save password" (or in the password prompt), and only into the vault (`vault.rs`); `connections.conf` and exports never contain them.
+- `config.rs` is the model and the file format; `connections.rs` is the manager UI (list, picker, form, import); `welcome.rs` draws the connection sidebar (search control; one line per connection, the same on the launcher and beside an open connection, where a double-click switches; ungrouped first, then each group under a foldable header), the start panel (mark, New connection, Import) and the picker; `titlebar.rs` is the macOS title bar the app draws itself (traffic lights float over the first row of every screen); `tunnel.rs` runs the system `ssh`. Passwords are saved only when the user ticks "Save password" (or in the password prompt), and only into the vault (`vault.rs`); `connections.conf` and exports never contain them.
 - TLS is rustls with the `ring` provider (`dibi-db/src/tls.rs`). `Connection::is_encrypted` must reflect what was negotiated, not what was configured.
 - Safe mode is enforced in the app (`run_editor`, `commit`, grid editing) and, on PostgreSQL, by the server (`default_transaction_read_only`). Any new way to run SQL must go through the same guard.
 - The SSH and TLS tests need servers (`DIBI_SSH_TEST=1`, a TLS PostgreSQL on 5435); setup is in docs/connections.md.
 
 ## Editing
 
-`docs/editing.md`. **Edits are staged, never sent on a keystroke.** Every edit goes through `Edits` (`set_text`, `set_null`, `use_default`, `revert`) and only `Commit` sends it. Whether a field may be edited is `Edits::lock_reason`, used by the grid and by the Details panel (`details.rs`), so a field is locked for the same reason in both. A staged edit must always be visible: the cell, the Details field, the table in the sidebar, and the edit bar's count.
+`docs/editing.md`. **Edits are staged, never sent on a keystroke.** Every edit goes through `Edits` (`set_text`, `set_null`, `use_default`, `revert`) and only `Commit` sends it. Whether a field may be edited is `Edits::lock_reason`, used by the grid and by the Details panel (`details.rs`), so a field is locked for the same reason in both. A staged edit must always be visible: the cell, the Details field, the table in the Schema panel, the edit bar's count, and the Changes panel (`changes.rs`) with its count in the title bar.
 
 ## Drivers and the sidebar
 
-`docs/drivers.md`. The app must not name a database: ask `dibi_db::for_dialect` / `drivers()` for names, badges, defaults, URL schemes, hints and the explorer tree. The sidebar (`explorer.rs`) is built from `Driver::explorer()` (containers, then one folder per `ObjectKind`), so a database with other object kinds needs a driver, not a UI change. A view or foreign table must be opened with `writable: false`. Syntax highlighting is `sql_highlight.rs` (tokenizer plus colours, no library); it must cover its input exactly (a test guards that).
+`docs/drivers.md`. The app must not name a database: ask `dibi_db::for_dialect` / `drivers()` for names, badges, defaults, URL schemes, hints and the explorer tree. The Schema panel (`explorer.rs`) is built from `Driver::explorer()` (containers, then one folder per `ObjectKind`), so a database with other object kinds needs a driver, not a UI change. A view or foreign table must be opened with `writable: false`. Syntax highlighting is `sql_highlight.rs` (tokenizer plus colours, no library); it must cover its input exactly (a test guards that).
 
 ## Workspace: tabs and the console
 
 `docs/workspace.md`. Every table, SQL editor and explorer list is a **tab** (`tabs.rs`) with its own result, staged edits, selection and
 filter; the tab on screen lives in `TabSet::cur`, so app code reads `self.tabs.cur.result` and friends. Every worker command of a tab carries
 its `tab` id and the answer carries it back: route events with `TabSet::by_id`, never assume the answer is for the tab on screen.
-SQL that is not a result goes in the **console** (`console.rs`): Log, Structure, Changes. A new way to run SQL must show up in the log (it does
-if it goes through `dibi-db`) and a new kind of staged change must show up in Changes. Open tabs are capped (`MAX_TABS`) for the memory budget.
+Layout: the sidebar on the left moves between connections, the title bar holds the tabs, one panel on the right at a time
+(Schema, Details, Changes). SQL that is not a result goes in the **console** (`console.rs`): Log, Structure. A new way to run SQL must show up
+in the log (it does if it goes through `dibi-db`) and a new kind of staged change must show up in the Changes panel (`changes.rs`). Open tabs are capped (`MAX_TABS`) for the memory budget.
 
 ## Tests
 

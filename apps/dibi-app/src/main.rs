@@ -6,6 +6,7 @@ mod app;
 // The business logic lives in `dibi-core`; the app reaches it through these paths.
 pub use dibi_core::{config, vault};
 
+mod changes;
 mod connections;
 mod console;
 mod details;

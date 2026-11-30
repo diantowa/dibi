@@ -255,9 +255,14 @@ fn search_control(ui: &mut egui::Ui, state: &mut ListState) {
     }
 }
 
-/// The launcher's sidebar: the search control beside the traffic lights, then the saved connections
-/// (grouped when there are groups). `keyboard` is false while a form is open, so arrows and Enter
-/// there never connect to something by accident.
+/// The sidebar: the search control beside the traffic lights, then the saved connections (grouped when
+/// there are groups). `keyboard` is false while a form is open, so arrows and Enter there never connect to
+/// something by accident.
+///
+/// `active` is the open connection's name once one is open: the sidebar is then the workspace's way to move
+/// between databases. Each connection is one line, the open one is marked, a
+/// double-click switches to another, and the only thing its menu offers is that switch (editing and deleting
+/// stay on the launcher, where the form is).
 pub fn sidebar(
     ui: &mut egui::Ui,
     store: &Store,
@@ -265,6 +270,7 @@ pub fn sidebar(
     busy: bool,
     keyboard: bool,
     open: &mut bool,
+    active: Option<&str>,
 ) -> Option<ListAction> {
     let mut action = None;
     // The top of the sidebar is the left end of the title bar: the traffic lights sit on it.
@@ -300,6 +306,9 @@ pub fn sidebar(
         egui::pos2(panel.max.x - 8.0, panel.max.y),
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+        ui.add_space(2.0);
+        ui.weak("Connections");
+        ui.add_space(4.0);
         let saved = &store.connections;
         let groups = store.all_groups();
         // A connection shows if the words match it, or match the name of its group.
@@ -307,9 +316,21 @@ pub fn sidebar(
             matches_query(&saved[i], &state.search)
                 || (!saved[i].group.is_empty() && matches_group(&saved[i].group, &state.search))
         };
-        let visible: Vec<usize> = (0..saved.len()).filter(|&i| shows(i)).collect();
-        if state.selected.is_none_or(|s| !visible.contains(&s)) {
-            state.selected = visible.first().copied();
+        // In the order they are drawn: what has no group, then each group's members.
+        let mut visible: Vec<usize> = (0..saved.len())
+            .filter(|&i| shows(i) && saved[i].group.is_empty())
+            .collect();
+        for group in &groups {
+            visible.extend((0..saved.len()).filter(|&i| shows(i) && &saved[i].group == group));
+        }
+        // The arrows skip what a folded group hides.
+        let reachable: Vec<usize> = visible
+            .iter()
+            .copied()
+            .filter(|&i| saved[i].group.is_empty() || group_open(ui, &saved[i].group))
+            .collect();
+        if state.selected.is_none_or(|s| !reachable.contains(&s)) {
+            state.selected = reachable.first().copied();
         }
 
         if saved.is_empty() && groups.is_empty() {
@@ -328,7 +349,7 @@ pub fn sidebar(
             let typing = ui.memory(|m| m.focused().is_some());
             if let Some(pos) = state
                 .selected
-                .and_then(|s| visible.iter().position(|&v| v == s))
+                .and_then(|s| reachable.iter().position(|&v| v == s))
             {
                 let (down, up) = ui.input(|i| {
                     (
@@ -336,14 +357,14 @@ pub fn sidebar(
                         i.key_pressed(egui::Key::ArrowUp),
                     )
                 });
-                if down && pos + 1 < visible.len() {
-                    state.selected = Some(visible[pos + 1]);
+                if down && pos + 1 < reachable.len() {
+                    state.selected = Some(reachable[pos + 1]);
                 }
                 if up && pos > 0 {
-                    state.selected = Some(visible[pos - 1]);
+                    state.selected = Some(reachable[pos - 1]);
                 }
                 if !busy && !typing && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    action = Some(ListAction::Connect(visible[pos]));
+                    action = Some(ListAction::Connect(reachable[pos]));
                 }
             }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
@@ -354,57 +375,39 @@ pub fn sidebar(
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Groups first (alphabetical, empty ones too while not searching), then what has no group.
+                let mode = match active {
+                    Some(name) => Mode::Workspace(name),
+                    None => Mode::Launcher,
+                };
+                // What has no group first, then each group under a quiet header row. All
+                // rows are the same height and start at the same edge, grouped or not.
+                for &index in visible.iter().filter(|&&i| saved[i].group.is_empty()) {
+                    row(ui, store, &groups, index, mode, state, busy, &mut action);
+                }
                 for group in &groups {
                     let members: Vec<usize> = visible
                         .iter()
                         .copied()
                         .filter(|&i| &saved[i].group == group)
                         .collect();
-                    if members.is_empty() && !state.search.trim().is_empty() {
+                    // Empty groups are only worth showing where a connection can be moved into them.
+                    if members.is_empty()
+                        && (!state.search.trim().is_empty() || matches!(mode, Mode::Workspace(_)))
+                    {
                         continue;
                     }
-                    let title = format!("{group}  ({})", members.len());
-                    let header = egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-                        .id_salt(("group", group))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            if members.is_empty() {
-                                ui.weak("Empty. Move a connection here from its menu.");
-                            }
-                            for &index in &members {
-                                row(ui, store, &groups, index, state, busy, &mut action);
-                            }
-                        });
-                    header.header_response.context_menu(|ui| {
-                        if ui.button("New group…").clicked() {
-                            action = Some(ListAction::NewGroup(None));
-                            ui.close();
-                        }
-                        if ui.button("Rename group").clicked() {
-                            action = Some(ListAction::RenameGroup(group.clone()));
-                            ui.close();
-                        }
-                        if ui.button("Delete group (keeps the connections)").clicked() {
-                            action = Some(ListAction::DeleteGroup(group.clone()));
-                            ui.close();
-                        }
-                    });
-                }
-                let loose: Vec<usize> = visible
-                    .iter()
-                    .copied()
-                    .filter(|&i| saved[i].group.is_empty())
-                    .collect();
-                if !loose.is_empty() {
-                    if !groups.is_empty() {
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(format!("Ungrouped  ({})", loose.len())).strong(),
-                        );
+                    let open = group_header(ui, group, members.len(), mode, &mut action);
+                    if !open {
+                        continue;
                     }
-                    for &index in &loose {
-                        row(ui, store, &groups, index, state, busy, &mut action);
+                    if members.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.add_space(12.0);
+                            ui.weak("Empty. Move a connection here from its menu.");
+                        });
+                    }
+                    for &index in &members {
+                        row(ui, store, &groups, index, mode, state, busy, &mut action);
                     }
                 }
             });
@@ -412,130 +415,259 @@ pub fn sidebar(
     action
 }
 
-fn matches_group(group: &str, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    !q.is_empty() && group.to_lowercase().contains(&q)
+/// Where the list is drawn: on the launcher (click selects, double-click or Enter connects, the menu
+/// manages the connection), or beside an open connection (its name; a double-click switches to another).
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Launcher,
+    Workspace(&'a str),
 }
 
-/// One connection: badge, name with its tag, where it goes, and its status colour as a bar on the left.
+/// Where a group's folded state is kept (in egui's memory, for the session and across restarts).
+fn group_id(group: &str) -> egui::Id {
+    egui::Id::NULL.with(("dibi-connection-group", group))
+}
+
+fn group_open(ui: &egui::Ui, group: &str) -> bool {
+    ui.data_mut(|d| d.get_persisted::<bool>(group_id(group)))
+        .unwrap_or(true)
+}
+
+/// A group's header row: a chevron, the name, the count at the right.
+/// Clicking it folds the group. Returns whether the group is open.
+fn group_header(
+    ui: &mut egui::Ui,
+    group: &str,
+    count: usize,
+    mode: Mode<'_>,
+    action: &mut Option<ListAction>,
+) -> bool {
+    let id = group_id(group);
+    let mut open = group_open(ui, group);
+    ui.add_space(4.0);
+    let size = egui::vec2(ui.available_width(), 26.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 6.0, ui.visuals().faint_bg_color);
+    }
+    let weak = ui.visuals().weak_text_color();
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.text(
+        rect.left_center() + egui::vec2(14.0, 0.0),
+        Align2::CENTER_CENTER,
+        if open { "\u{25be}" } else { "\u{25b8}" },
+        FontId::proportional(12.0),
+        weak,
+    );
+    let count_rect = painter.text(
+        egui::pos2(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        count.to_string(),
+        FontId::proportional(12.0),
+        weak,
+    );
+    let name_clip =
+        egui::Rect::from_min_max(rect.min, egui::pos2(count_rect.left() - 8.0, rect.max.y));
+    ui.painter().with_clip_rect(name_clip).text(
+        egui::pos2(rect.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        group,
+        FontId::proportional(13.0),
+        weak,
+    );
+    if response.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    if matches!(mode, Mode::Launcher) {
+        response.context_menu(|ui| {
+            if ui.button("New group…").clicked() {
+                *action = Some(ListAction::NewGroup(None));
+                ui.close();
+            }
+            if ui.button("Rename group").clicked() {
+                *action = Some(ListAction::RenameGroup(group.to_string()));
+                ui.close();
+            }
+            if ui.button("Delete group (keeps the connections)").clicked() {
+                *action = Some(ListAction::DeleteGroup(group.to_string()));
+                ui.close();
+            }
+        });
+    }
+    open
+}
+
+/// One connection, on one line, the same on the launcher and beside an open
+/// connection: the status colour as a bar on the left, a square driver badge, the name, the tag at the
+/// right; the address is in the tooltip. The marked row is filled: the selected one on the launcher, the
+/// open one in the workspace.
+#[allow(clippy::too_many_arguments)]
 fn row(
     ui: &mut egui::Ui,
     store: &Store,
     groups: &[String],
     index: usize,
+    mode: Mode<'_>,
     state: &mut ListState,
     busy: bool,
     action: &mut Option<ListAction>,
 ) {
     let item = &store.connections[index];
-    let selected = state.selected == Some(index);
-    let size = egui::vec2(ui.available_width(), 56.0);
+    let current = matches!(mode, Mode::Workspace(name) if name == item.name);
+    let marked = match mode {
+        Mode::Launcher => state.selected == Some(index),
+        Mode::Workspace(_) => current,
+    };
+    let size = egui::vec2(ui.available_width(), 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let visuals = ui.visuals();
-    if selected {
+    if marked {
         ui.painter()
-            .rect_filled(rect, 8.0, visuals.selection.bg_fill.gamma_multiply(0.35));
+            .rect_filled(rect, 6.0, visuals.selection.bg_fill.gamma_multiply(0.35));
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 8.0, visuals.faint_bg_color);
+        ui.painter().rect_filled(rect, 6.0, visuals.faint_bg_color);
     }
     if let Some([r, g, b]) = item.color.rgb() {
         let bar = egui::Rect::from_min_size(
-            rect.left_top() + egui::vec2(0.0, 8.0),
-            egui::vec2(4.0, rect.height() - 16.0),
+            rect.left_top() + egui::vec2(0.0, 6.0),
+            egui::vec2(3.0, rect.height() - 12.0),
         );
         ui.painter()
-            .rect_filled(bar, 2.0, Color32::from_rgb(r, g, b));
+            .rect_filled(bar, 1.5, Color32::from_rgb(r, g, b));
     }
     let (letters, color) = badge(item.dialect);
-    let badge_center = rect.left_center() + egui::vec2(34.0, 0.0);
-    ui.painter().circle_filled(badge_center, 19.0, color);
+    let square = egui::Rect::from_center_size(
+        rect.left_center() + egui::vec2(20.0, 0.0),
+        egui::vec2(20.0, 20.0),
+    );
+    ui.painter().rect_filled(square, 5.0, color);
     ui.painter().text(
-        badge_center,
+        square.center(),
         Align2::CENTER_CENTER,
         letters,
-        FontId::proportional(15.0),
+        FontId::proportional(9.5),
         Color32::WHITE,
     );
-    let text_x = rect.left() + 66.0;
-    let clip = ui.painter().with_clip_rect(rect);
-    let title = if item.tag.is_empty() {
-        item.name.clone()
-    } else {
-        format!("{}   [{}]", item.name, item.tag)
-    };
-    clip.text(
-        egui::pos2(text_x, rect.center().y - 9.0),
-        Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(15.0),
-        ui.visuals().strong_text_color(),
-    );
-    let mut sub = subtitle(item);
-    if item.ssh.is_some() {
-        sub.push_str("  ·  SSH");
+    // The tag first, at the right edge, so the name is cut before it instead of running under it.
+    let mut name_end = rect.right() - 8.0;
+    if !item.tag.is_empty() {
+        let tag = ui.painter().with_clip_rect(rect).text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            &item.tag,
+            FontId::proportional(12.0),
+            ui.visuals().weak_text_color(),
+        );
+        name_end = tag.left() - 8.0;
     }
-    if item.safe_mode != crate::config::SafeMode::Silent {
-        sub.push_str(if item.safe_mode == crate::config::SafeMode::ReadOnly {
-            "  ·  read-only"
+    let name_clip = egui::Rect::from_min_max(rect.min, egui::pos2(name_end, rect.max.y));
+    ui.painter().with_clip_rect(name_clip).text(
+        egui::pos2(rect.left() + 38.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &item.name,
+        FontId::proportional(14.0),
+        if marked {
+            ui.visuals().strong_text_color()
         } else {
-            "  ·  confirms changes"
-        });
-    }
-    clip.text(
-        egui::pos2(text_x, rect.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        sub,
-        FontId::proportional(12.0),
-        ui.visuals().weak_text_color(),
+            ui.visuals().text_color()
+        },
     );
+    let mut tip = subtitle(item);
+    if item.ssh.is_some() {
+        tip.push_str("  ·  SSH");
+    }
+    match item.safe_mode {
+        crate::config::SafeMode::ReadOnly => tip.push_str("  ·  read-only"),
+        crate::config::SafeMode::Confirm => tip.push_str("  ·  confirms changes"),
+        crate::config::SafeMode::Silent => {}
+    }
+    let response = response.on_hover_text(tip);
 
-    if response.clicked() {
-        state.selected = Some(index);
-    }
-    if response.double_clicked() && !busy {
-        *action = Some(ListAction::Connect(index));
-    }
-    response.context_menu(|ui| {
-        if ui
-            .add_enabled(!busy, egui::Button::new("Connect"))
-            .clicked()
-        {
-            *action = Some(ListAction::Connect(index));
-            ui.close();
-        }
-        if ui.button("Edit").clicked() {
-            *action = Some(ListAction::Edit(index));
-            ui.close();
-        }
-        if ui.button("Duplicate").clicked() {
-            *action = Some(ListAction::Duplicate(index));
-            ui.close();
-        }
-        ui.menu_button("Move to group", |ui| {
-            if ui.button("New group…").clicked() {
-                *action = Some(ListAction::NewGroup(Some(index)));
-                ui.close();
+    match mode {
+        Mode::Workspace(_) => {
+            if response.double_clicked() && !busy && !current {
+                *action = Some(ListAction::Connect(index));
             }
-            if !groups.is_empty() || !item.group.is_empty() {
-                ui.separator();
-            }
-            if !item.group.is_empty() && ui.button("No group").clicked() {
-                *action = Some(ListAction::Move(index, String::new()));
-                ui.close();
-            }
-            for g in groups.iter().filter(|g| **g != item.group) {
-                if ui.button(g).clicked() {
-                    *action = Some(ListAction::Move(index, g.clone()));
+            response.context_menu(|ui| {
+                if ui
+                    .add_enabled(
+                        !busy && !current,
+                        egui::Button::new("Switch to this connection"),
+                    )
+                    .clicked()
+                {
+                    *action = Some(ListAction::Connect(index));
                     ui.close();
                 }
+            });
+        }
+        Mode::Launcher => {
+            if response.clicked() {
+                state.selected = Some(index);
             }
-        });
-        ui.separator();
-        if ui.button("Delete").clicked() {
-            *action = Some(ListAction::Delete(index));
+            if response.double_clicked() && !busy {
+                *action = Some(ListAction::Connect(index));
+            }
+            response.context_menu(|ui| launcher_menu(ui, item, groups, index, busy, action));
+        }
+    }
+}
+
+/// The menu of a connection on the launcher: connect, and everything that manages it.
+fn launcher_menu(
+    ui: &mut egui::Ui,
+    item: &Saved,
+    groups: &[String],
+    index: usize,
+    busy: bool,
+    action: &mut Option<ListAction>,
+) {
+    if ui
+        .add_enabled(!busy, egui::Button::new("Connect"))
+        .clicked()
+    {
+        *action = Some(ListAction::Connect(index));
+        ui.close();
+    }
+    if ui.button("Edit").clicked() {
+        *action = Some(ListAction::Edit(index));
+        ui.close();
+    }
+    if ui.button("Duplicate").clicked() {
+        *action = Some(ListAction::Duplicate(index));
+        ui.close();
+    }
+    ui.menu_button("Move to group", |ui| {
+        if ui.button("New group…").clicked() {
+            *action = Some(ListAction::NewGroup(Some(index)));
             ui.close();
         }
+        if !groups.is_empty() || !item.group.is_empty() {
+            ui.separator();
+        }
+        if !item.group.is_empty() && ui.button("No group").clicked() {
+            *action = Some(ListAction::Move(index, String::new()));
+            ui.close();
+        }
+        for g in groups.iter().filter(|g| **g != item.group) {
+            if ui.button(g).clicked() {
+                *action = Some(ListAction::Move(index, g.clone()));
+                ui.close();
+            }
+        }
     });
+    ui.separator();
+    if ui.button("Delete").clicked() {
+        *action = Some(ListAction::Delete(index));
+        ui.close();
+    }
+}
+
+fn matches_group(group: &str, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    !q.is_empty() && group.to_lowercase().contains(&q)
 }
 
 /// The database picker: search, a tile per driver, and the buttons Cancel, Import Connection, New Group and Create.

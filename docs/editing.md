@@ -5,7 +5,7 @@ Nothing is sent to the database while you edit. Edits are **staged** in memory; 
 ## Where you can edit
 
 - **In the grid**: double-click a cell, or right-click for Set NULL, Duplicate row, Delete row.
-- **In the Details panel** (right side, `Details` button or Ctrl+Shift+D): the selected row's fields as a form. Typing here stages the
+- **In the Details panel** (right side, `Details` button in the title bar or Ctrl+Shift+D): the selected row's fields as a form. Typing here stages the
   same edit as typing in the grid. `+ Row` adds a new row and selects it, so the panel is where its values are filled in.
   The `...` menu on a field: Set NULL, Set empty string, Use default (new rows), Revert, Copy value.
 - **Several rows**: click, shift-click (range) and ctrl-click (toggle) select rows. A field that differs between them shows
@@ -17,15 +17,15 @@ Nothing is sent to the database while you edit. Edits are **staged** in memory; 
 |---|---|
 | Grid cell | yellow (edited), green row (new), red row (marked for deletion) |
 | Details field | yellow box and the word `edited` (or green and `new`) |
-| Sidebar | the table with unsaved changes has a yellow row; tooltip says so |
+| Schema panel | the table with unsaved changes has a yellow row; tooltip says so |
 | Tab strip | the tab shows a yellow dot before its name |
-| Console | the **Changes** page is yellow and shows the count |
+| Title bar | the **Changes** button is yellow and counts the staged edits of all tabs; the Changes panel lists the other tabs that have some |
 | Edit bar | `N unsaved, nothing has been sent yet` and `Commit (N)` |
 
 ## When it is sent
 
-- **Commit** (button or Ctrl+S) sends the staged changes, in this order: updates, deletes, inserts. **Preview SQL** opens the console's
-  **Changes** page, which shows the SQL live as you edit (and has Commit, Discard and Copy). **Discard** drops them. A connection in
+- **Commit** (button or Ctrl+S) sends the staged changes, in this order: updates, deletes, inserts. **Preview SQL** opens the
+  **Changes** panel, which shows the SQL live as you edit (and has Commit, Discard and Copy). **Discard** drops them. A connection in
   confirm mode asks once more with the exact SQL; a read-only connection never gets here.
 - Staged edits belong to their tab (docs/workspace.md). Switching tabs keeps them; closing a tab that has some is refused, and so is
   switching database while any tab has some.

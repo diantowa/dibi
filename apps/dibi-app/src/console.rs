@@ -1,6 +1,7 @@
 //! The window under the work area. One place for everything that is SQL but not a result:
-//! **Log** (every statement the connection sent, with its time and outcome), **Structure** (the table's
-//! `CREATE` statement, as the driver prints it) and **Changes** (the SQL of the edits that are staged).
+//! **Log** (every statement the connection sent, with its time and outcome) and **Structure** (the table's
+//! `CREATE` statement, as the driver prints it). The SQL of staged edits is in the Changes panel on the
+//! right (`changes.rs`).
 
 use std::collections::VecDeque;
 use std::time::SystemTime;
@@ -17,7 +18,6 @@ const LOG_KEEP: usize = 500;
 pub enum Page {
     Log,
     Structure,
-    Changes,
 }
 
 /// The definition of one table, as read from the server.
@@ -30,10 +30,6 @@ struct Structure {
 pub struct Context<'a> {
     /// The table the tab shows, if it is a table tab.
     pub table: Option<&'a Object>,
-    /// The SQL of the staged edits (`None` when the tab cannot be edited).
-    pub changes: Option<Result<Vec<String>, String>>,
-    pub pending: usize,
-    pub can_commit: bool,
 }
 
 /// What the user asked of the console.
@@ -43,8 +39,6 @@ pub enum Action {
     ReadStructure(Object),
     /// Open this text in a new query tab.
     OpenQuery(String),
-    Commit,
-    Discard,
 }
 
 pub struct Console {
@@ -109,28 +103,11 @@ impl Console {
         self.structure = Some(Structure { key, text });
     }
 
-    /// Show a page, opening the window.
-    pub fn show_page(&mut self, page: Page) {
-        self.open = true;
-        self.page = page;
-    }
-
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) -> Vec<Action> {
         let mut actions = Vec::new();
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.page, Page::Log, "Log");
             ui.selectable_value(&mut self.page, Page::Structure, "Structure");
-            let changes = if cx.pending > 0 {
-                format!("Changes ({})", cx.pending)
-            } else {
-                "Changes".to_string()
-            };
-            let label = if cx.pending > 0 {
-                RichText::new(changes).color(Color32::from_rgb(210, 170, 70))
-            } else {
-                RichText::new(changes)
-            };
-            ui.selectable_value(&mut self.page, Page::Changes, label);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .small_button("×")
@@ -162,7 +139,6 @@ impl Console {
         match self.page {
             Page::Log => self.log_page(ui),
             Page::Structure => self.structure_page(ui, cx, &mut actions),
-            Page::Changes => self.changes_page(ui, cx, &mut actions),
         }
         actions
     }
@@ -303,57 +279,10 @@ impl Console {
             }
         }
     }
-
-    fn changes_page(&mut self, ui: &mut egui::Ui, cx: &Context<'_>, actions: &mut Vec<Action>) {
-        let Some(changes) = &cx.changes else {
-            ui.weak(
-                "Open a table to stage changes. Edits wait here, as SQL, until you commit them.",
-            );
-            return;
-        };
-        let text = match changes {
-            Ok(statements) if statements.is_empty() => None,
-            Ok(statements) => Some(statements.join(";\n") + ";"),
-            Err(e) => {
-                ui.colored_label(Color32::LIGHT_RED, e);
-                return;
-            }
-        };
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    cx.can_commit,
-                    egui::Button::new(format!("Commit ({})", cx.pending)),
-                )
-                .on_hover_text("Ctrl+S")
-                .clicked()
-            {
-                actions.push(Action::Commit);
-            }
-            if ui
-                .add_enabled(cx.pending > 0, egui::Button::new("Discard"))
-                .clicked()
-            {
-                actions.push(Action::Discard);
-            }
-            if let Some(text) = &text
-                && ui.button("Copy").clicked()
-            {
-                ui.ctx().copy_text(text.clone());
-            }
-            ui.weak("Nothing is sent until you commit.");
-        });
-        match &text {
-            Some(text) => sql_view(ui, "changes_scroll", text, self.highlight),
-            None => {
-                ui.weak("No staged changes.");
-            }
-        }
-    }
 }
 
 /// Read-only SQL, selectable, in a scroll area that fills the space.
-fn sql_view(ui: &mut egui::Ui, id: &str, text: &str, highlight: bool) {
+pub fn sql_view(ui: &mut egui::Ui, id: &str, text: &str, highlight: bool) {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let (dark, normal) = (ui.visuals().dark_mode, ui.visuals().text_color());
     egui::ScrollArea::both()

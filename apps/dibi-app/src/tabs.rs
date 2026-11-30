@@ -324,6 +324,24 @@ impl TabSet {
         (0..self.slots.len()).any(|i| self.get(i).edits.pending() > 0)
     }
 
+    /// Every tab with staged edits except the one on screen: (index, title, how many), in strip order. The
+    /// Changes panel lists them, so an edit left in another tab is never out of sight.
+    pub fn pending_elsewhere(&self) -> Vec<(usize, &str, usize)> {
+        (0..self.slots.len())
+            .filter(|&i| i != self.index())
+            .map(|i| (i, self.get(i)))
+            .filter(|(_, t)| t.edits.pending() > 0)
+            .map(|(i, t)| (i, t.title.as_str(), t.edits.pending()))
+            .collect()
+    }
+
+    /// Staged edits in all tabs together, for the count on the Changes button.
+    pub fn pending_total(&self) -> usize {
+        (0..self.slots.len())
+            .map(|i| self.get(i).edits.pending())
+            .sum()
+    }
+
     /// (container, name) of every table with staged edits, for the marks in the explorer.
     pub fn pending_tables(&self) -> Vec<(String, String)> {
         (0..self.slots.len())
@@ -463,6 +481,12 @@ mod tests {
         set.cur.edits.set_text(&result, 0, 0, "2".into());
         assert!(set.any_pending());
         assert_eq!(set.pending_tables(), [("public".into(), "a".into())]);
+        assert_eq!(set.pending_total(), 1);
+        // The tab on screen is not "elsewhere"; once another is selected, it is.
+        assert!(set.pending_elsewhere().is_empty());
+        set.select(0);
+        assert_eq!(set.pending_elsewhere(), [(1, "a", 1)]);
+        set.select(1);
         assert!(set.close(1).is_err());
         assert_eq!(set.len(), 2);
         set.close_others(0);

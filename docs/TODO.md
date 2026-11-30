@@ -50,6 +50,9 @@ lost-connection recovery). 164 tests, most of them against live servers; what th
 
 The matrix in `testing.md` is the ground truth. Not covered yet, in the order they are likely to hurt:
 
+- [ ] **`gui-smoke.sh` clicks by coordinates and predates the current layout** (sidebar of connections, tabs in the title bar, Schema /
+  Details / Changes on the right): re-measure its coordinates on Linux, and add switching connection from the sidebar and committing from
+  the Changes panel.
 - [ ] `gui-smoke.sh`: **add, duplicate and delete a row**, Discard, the column chooser, switching database, the confirm and read-only dialogs, an edit through the Details panel,
   and a staged edit surviving a lost connection (kill the backend, press Commit, Reconnect, Commit again; done by hand, see `testing.md`; the structure-after-reconnect half is automated).
 - [ ] The same through **TLS and an SSH tunnel** from the UI (the layers are tested separately: `DIBI_SSH_TEST=1` and port 5435).

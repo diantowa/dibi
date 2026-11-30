@@ -50,7 +50,7 @@ otherwise `CREATE TABLE` waits 30 s and fails. `GUI` runs need the PostgreSQL se
 | Tabs, editor statement splitting, console log/time, grid edits and locks, explorer, config file, connection import | | | unit tests in `apps/dibi-app/src` |
 
 Run by hand and seen in screenshots, not asserted: a staged edit kept and committed after Reconnect (PostgreSQL),
-confirm-mode dialog, the Details panel, the Log/Structure/Changes pages.
+confirm-mode dialog, the Details panel, the Log/Structure pages and the Changes panel.
 
 ## What the tests found (and what they settled)
 

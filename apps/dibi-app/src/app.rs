@@ -4,6 +4,7 @@ use dibi_db::{
 };
 use eframe::egui::{self, Align, Layout, RichText};
 
+use crate::changes::{self, STAGED};
 use crate::config::{SafeMode, Saved};
 use crate::connections::{Launcher, Request};
 use crate::console::{self, Console};
@@ -44,6 +45,15 @@ struct PasswordPrompt {
     remember: bool,
 }
 
+/// What the panel on the right shows. One at a time, switched from the title bar: the explorer tree, the
+/// selected row as a form, or the staged edits as SQL.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Schema,
+    Details,
+    Changes,
+}
+
 /// Something that changes data and is waiting for the user to say yes (safe mode "confirm").
 enum Confirm {
     /// A statement typed in the editor of this tab.
@@ -54,7 +64,7 @@ enum Confirm {
 
 pub struct DibiApp {
     worker: Worker,
-    /// Whether the sidebar (saved connections on the launcher, the explorer once connected) is shown.
+    /// Whether the sidebar (the saved connections, on the launcher and beside an open connection) is shown.
     sidebar_open: bool,
     /// Rows read by one load (a page, or one scroll-driven batch); `None` sizes it by the width of the table.
     rows_per_load: Option<u64>,
@@ -67,15 +77,16 @@ pub struct DibiApp {
     info: ConnectionInfo,
     confirm: Option<Confirm>,
     cancel: Option<Canceller>,
-    /// The sidebar tree, shaped by the connected driver.
+    /// The Schema tree, shaped by the connected driver.
     explorer: Explorer,
     /// The open tabs: tables, SQL editors and explorer lists.
     tabs: TabSet,
-    /// The window under the tabs: log, structure, staged changes.
+    /// The window under the tabs: log and structure.
     console: Console,
-    /// The Details panel on the right.
+    /// The selected row as a form, one of the panels on the right.
     details: Details,
-    details_open: bool,
+    /// The panel on the right, if one is open.
+    side: Option<Side>,
     /// The password the open connection was made with, so switching databases can reconnect.
     session_password: Option<String>,
     /// Why the connection is gone, while the workspace is kept on screen so nothing staged is lost.
@@ -100,7 +111,7 @@ impl DibiApp {
             tabs: TabSet::new(),
             console: Console::default(),
             details: Details::default(),
-            details_open: true,
+            side: Some(Side::Schema),
             sidebar_open: true,
             rows_per_load: crate::config::load_rows_per_load(),
             session_password: None,
@@ -377,6 +388,77 @@ impl DibiApp {
         self.worker.send(Cmd::Connect { profile, ssh });
     }
 
+    /// The line at the bottom: ready, busy with a spinner, the last outcome or the last error. `left` is its
+    /// inset, wider where the window's rounded corner is under it.
+    fn status_bar(&mut self, ui: &mut egui::Ui, left: i8) {
+        let frame = egui::Frame::NONE
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(egui::Margin {
+                left,
+                right: 12,
+                top: 4,
+                bottom: 8,
+            });
+        egui::Panel::bottom("status")
+            .frame(frame)
+            .show(ui, |ui| match &self.status {
+                Status::Idle => {
+                    ui.label("Ready");
+                }
+                Status::Busy(what) => {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(14.0));
+                        ui.label(*what);
+                    });
+                }
+                Status::Info(text) => {
+                    ui.label(text);
+                }
+                Status::Error(text) => {
+                    ui.colored_label(egui::Color32::LIGHT_RED, text);
+                }
+            });
+    }
+
+    /// The sidebar beside an open connection: the saved connections, one line each, the open one marked
+    /// (`welcome::sidebar`). Moving between databases happens here.
+    fn workspace_sidebar(&mut self, ui: &mut egui::Ui) {
+        let busy = self.connecting.is_some() || matches!(self.status, Status::Busy(_));
+        let active = self
+            .active
+            .as_ref()
+            .map(|a| a.name.clone())
+            .unwrap_or_default();
+        let mut open = true;
+        let request = egui::Panel::left("connections")
+            .default_size(260.0)
+            .min_size(200.0)
+            .max_size(420.0)
+            .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
+            .show(ui, |ui| {
+                self.launcher
+                    .workspace_sidebar(ui, busy, &mut open, &active)
+            })
+            .inner;
+        self.sidebar_open = open;
+        if let Some(Request::Connect(saved, password)) = request {
+            self.switch_connection(saved, password);
+        }
+    }
+
+    /// Closes this connection and opens another. A new connection starts with fresh tabs (as a database
+    /// switch does), so staged edits must be committed or discarded first; nothing is thrown away silently.
+    fn switch_connection(&mut self, saved: Saved, password: Option<String>) {
+        if self.tabs.any_pending() {
+            self.status = Status::Error(
+                "commit or discard the pending changes (marked in the tab strip) first".into(),
+            );
+            self.side = Some(Side::Changes);
+            return;
+        }
+        self.start_connect(saved, password);
+    }
+
     /// The launcher: the saved connections in a sidebar (the traffic lights sit on it, with the search
     /// control beside them), and in the middle the mark and what to do next.
     fn launcher_screen(&mut self, ui: &mut egui::Ui) {
@@ -503,14 +585,11 @@ impl DibiApp {
             .and_then(|a| dibi_db::for_dialect(a.dialect))
     }
 
-    /// The sidebar: a tree whose levels come from the driver (see `explorer.rs`).
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
+    /// The Schema panel: a tree whose levels come from the driver (see `explorer.rs`).
+    fn schema_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.strong("Explorer");
+            ui.strong("Schema");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Disconnect").clicked() {
-                    self.worker.send(Cmd::Disconnect);
-                }
                 if ui
                     .small_button("Refresh")
                     .on_hover_text("Read schemas and tables again (F5)")
@@ -654,7 +733,7 @@ impl DibiApp {
                 egui::Key::D,
             )
         }) {
-            self.details_open = !self.details_open;
+            self.toggle_side(Side::Details);
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
             self.refresh_explorer();
@@ -687,41 +766,79 @@ impl DibiApp {
         }
     }
 
-    /// The strip above the work area: new query tab, the console, the Details panel.
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
+    /// Opens a panel on the right, or closes it when it is the one on screen.
+    fn toggle_side(&mut self, side: Side) {
+        self.side = if self.side == Some(side) {
+            None
+        } else {
+            Some(side)
+        };
+    }
+
+    /// The title bar of an open connection: the tabs of the work area on the left, the panels on
+    /// the right. With the sidebar hidden, its toggle moves here, after the traffic lights.
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
         self.shortcuts(ui);
-        // The title bar: the traffic lights sit over its left end, so the buttons start after them.
-        titlebar::bar(ui, "toolbar", titlebar::LIGHTS, |ui| {
-            if titlebar::sidebar_toggle(ui, self.sidebar_open) {
-                self.sidebar_open = !self.sidebar_open;
+        let inset = if self.sidebar_open {
+            6.0
+        } else {
+            titlebar::LIGHTS
+        };
+        titlebar::bar(ui, "toolbar", inset, |ui| {
+            if !self.sidebar_open && titlebar::sidebar_toggle(ui, false) {
+                self.sidebar_open = true;
             }
-            if ui
-                .button(RichText::new("+ SQL Query").strong())
-                .on_hover_text("A new query tab (Ctrl+T)")
-                .clicked()
-            {
-                self.new_query_tab(String::new());
-            }
-            if ui
-                .selectable_label(self.console.open, RichText::new("Console").strong())
-                .on_hover_text("Log of every statement, structure and staged changes (Ctrl+J)")
-                .clicked()
-            {
-                self.console.open = !self.console.open;
-            }
-            if ui
-                .selectable_label(self.details_open, RichText::new("Details").strong())
-                .on_hover_text("Show or hide the Details panel (Ctrl+Shift+D)")
-                .clicked()
-            {
-                self.details_open = !self.details_open;
-            }
-            if let Some(a) = &self.active
-                && !a.database.is_empty()
-            {
-                ui.weak(a.database.clone());
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.side_buttons(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    self.tab_strip(ui)
+                });
+            });
         });
+    }
+
+    /// Console, Changes, Details, Schema: right to left, so Schema is the first one reading across.
+    fn side_buttons(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .selectable_label(self.console.open, "Console")
+            .on_hover_text("Log of every statement, and the structure of the table (Ctrl+J)")
+            .clicked()
+        {
+            self.console.open = !self.console.open;
+        }
+        ui.separator();
+        let pending = self.tabs.pending_total();
+        let changes = if pending > 0 {
+            RichText::new(format!("Changes ({pending})")).color(STAGED)
+        } else {
+            RichText::new("Changes")
+        };
+        let buttons = [
+            (
+                Side::Changes,
+                changes,
+                "Staged edits, as the SQL Commit will send",
+            ),
+            (
+                Side::Details,
+                RichText::new("Details"),
+                "The selected row as a form (Ctrl+Shift+D)",
+            ),
+            (
+                Side::Schema,
+                RichText::new("Schema"),
+                "Schemas, tables, views and the rest (F5 reads them again)",
+            ),
+        ];
+        for (side, text, tip) in buttons {
+            if ui
+                .selectable_label(self.side == Some(side), text)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                self.toggle_side(side);
+            }
+        }
     }
 
     /// One tab per open table, query or list; a yellow dot marks staged edits.
@@ -730,62 +847,56 @@ impl DibiApp {
         let mut close = None;
         let mut others = None;
         let mut add = false;
-        let frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(6, 2));
-        egui::Panel::top("tabs").frame(frame).show(ui, |ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt("tab_scroll")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for i in 0..self.tabs.len() {
-                            let tab = self.tabs.get(i);
-                            let text = if tab.edits.pending() > 0 {
-                                RichText::new(format!("\u{2022} {}", tab.title))
-                                    .color(egui::Color32::from_rgb(210, 170, 70))
-                            } else {
-                                RichText::new(&tab.title)
-                            };
-                            let label = ui.selectable_label(i == self.tabs.index(), text);
-                            let label = match tab.table() {
-                                Some(o) => {
-                                    label.on_hover_text(format!("{}.{}", o.container, o.name))
-                                }
-                                None => label,
-                            };
-                            if label.clicked() {
-                                select = Some(i);
-                            }
-                            if label.middle_clicked() {
-                                close = Some(i);
-                            }
-                            label.context_menu(|ui| {
-                                if ui.button("Close").clicked() {
-                                    close = Some(i);
-                                    ui.close();
-                                }
-                                if ui.button("Close others").clicked() {
-                                    others = Some(i);
-                                    ui.close();
-                                }
-                            });
-                            if ui
-                                .add(egui::Button::new("\u{00d7}").small().frame(false))
-                                .on_hover_text("Close (Ctrl+W)")
-                                .clicked()
-                            {
-                                close = Some(i);
-                            }
-                            ui.add_space(4.0);
+        egui::ScrollArea::horizontal()
+            .id_salt("tab_scroll")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for i in 0..self.tabs.len() {
+                        let tab = self.tabs.get(i);
+                        let text = if tab.edits.pending() > 0 {
+                            RichText::new(format!("\u{2022} {}", tab.title)).color(STAGED)
+                        } else {
+                            RichText::new(&tab.title)
+                        };
+                        let label = ui.selectable_label(i == self.tabs.index(), text);
+                        let label = match tab.table() {
+                            Some(o) => label.on_hover_text(format!("{}.{}", o.container, o.name)),
+                            None => label,
+                        };
+                        if label.clicked() {
+                            select = Some(i);
                         }
+                        if label.middle_clicked() {
+                            close = Some(i);
+                        }
+                        label.context_menu(|ui| {
+                            if ui.button("Close").clicked() {
+                                close = Some(i);
+                                ui.close();
+                            }
+                            if ui.button("Close others").clicked() {
+                                others = Some(i);
+                                ui.close();
+                            }
+                        });
                         if ui
-                            .small_button("+")
-                            .on_hover_text("A new query tab (Ctrl+T)")
+                            .add(egui::Button::new("\u{00d7}").small().frame(false))
+                            .on_hover_text("Close (Ctrl+W)")
                             .clicked()
                         {
-                            add = true;
+                            close = Some(i);
                         }
-                    });
+                        ui.add_space(4.0);
+                    }
+                    if ui
+                        .add(egui::Button::new("+").frame(false))
+                        .on_hover_text("A new query tab (Ctrl+T)")
+                        .clicked()
+                    {
+                        add = true;
+                    }
                 });
-        });
+            });
         if let Some(i) = select {
             self.tabs.select(i);
         }
@@ -832,20 +943,8 @@ impl DibiApp {
         // A panel is as tall as what it holds, and its size is remembered: without this, a page with little in it
         // (a spinner while the structure loads) would shrink the console for good.
         ui.set_min_height(ui.available_height());
-        let busy = matches!(self.status, Status::Busy(_));
-        let read_only = self.safe_mode() == SafeMode::ReadOnly;
-        let tab = &self.tabs.cur;
-        let pending = tab.edits.pending();
-        let changes = tab
-            .page
-            .as_ref()
-            .filter(|p| p.writable)
-            .map(|p| preview_of(tab, p));
         let cx = console::Context {
-            table: tab.table(),
-            changes,
-            pending,
-            can_commit: pending > 0 && !busy && !read_only,
+            table: self.tabs.cur.table(),
         };
         let actions = self.console.show(ui, &cx);
         for action in actions {
@@ -856,12 +955,37 @@ impl DibiApp {
                     purpose: Purpose::Structure,
                 }),
                 console::Action::OpenQuery(text) => self.new_query_tab(text),
-                console::Action::Commit => {
+            }
+        }
+    }
+
+    /// The Changes panel (see `changes.rs`): the staged edits of this tab as SQL, Commit and Discard, and the
+    /// other tabs that have edits waiting.
+    fn changes_panel(&mut self, ui: &mut egui::Ui) {
+        let busy = matches!(self.status, Status::Busy(_));
+        let read_only = self.safe_mode() == SafeMode::ReadOnly;
+        let tab = &self.tabs.cur;
+        let pending = tab.edits.pending();
+        let cx = changes::Context {
+            changes: tab
+                .page
+                .as_ref()
+                .filter(|p| p.writable)
+                .map(|p| preview_of(tab, p)),
+            pending,
+            can_commit: pending > 0 && !busy && !read_only,
+            others: self.tabs.pending_elsewhere(),
+            highlight: self.console.highlight,
+        };
+        for action in changes::show(ui, &cx) {
+            match action {
+                changes::Action::Commit => {
                     if let Some(page) = self.tabs.cur.page.clone() {
                         self.commit(&page);
                     }
                 }
-                console::Action::Discard => self.tabs.cur.edits.clear(),
+                changes::Action::Discard => self.tabs.cur.edits.clear(),
+                changes::Action::Select(i) => self.tabs.select(i),
             }
         }
     }
@@ -1081,10 +1205,14 @@ impl DibiApp {
             } else {
                 ui.visuals().text_color()
             };
+            let mut disconnect = false;
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&active.name).strong().color(text));
                 if !active.tag.is_empty() {
                     ui.label(RichText::new(format!("[{}]", active.tag)).color(text));
+                }
+                if !active.database.is_empty() {
+                    ui.label(RichText::new(&active.database).color(text));
                 }
                 // The database link is TLS or plain; inside an SSH tunnel plain is still carried encrypted by ssh.
                 let mut facts = vec![if self.info.encrypted {
@@ -1109,7 +1237,16 @@ impl DibiApp {
                             .color(text),
                     );
                 }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    disconnect = ui
+                        .small_button("Disconnect")
+                        .on_hover_text("Close this connection and go back to the start screen")
+                        .clicked();
+                });
             });
+            if disconnect {
+                self.worker.send(Cmd::Disconnect);
+            }
         });
     }
 
@@ -1398,16 +1535,16 @@ impl DibiApp {
             }
             if pending > 0 {
                 ui.colored_label(
-                    egui::Color32::from_rgb(210, 170, 70),
+                    STAGED,
                     format!("{pending} unsaved, nothing has been sent yet"),
                 );
             }
             if ui
                 .add_enabled(pending > 0, egui::Button::new("Preview SQL"))
-                .on_hover_text("Shown in the console, under Changes")
+                .on_hover_text("Shown in the Changes panel")
                 .clicked()
             {
-                self.console.show_page(console::Page::Changes);
+                self.side = Some(Side::Changes);
             }
             if ui
                 .add_enabled(pending > 0, egui::Button::new("Discard"))
@@ -1713,61 +1850,37 @@ impl eframe::App for DibiApp {
         if can_toggle && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
             self.sidebar_open = !self.sidebar_open;
         }
-        // Inset from the edges: the window's bottom corners are rounded and would clip the text.
-        let status_frame = egui::Frame::NONE
-            .fill(ui.visuals().panel_fill)
-            .inner_margin(egui::Margin {
-                left: 18,
-                right: 12,
-                top: 4,
-                bottom: 8,
-            });
-        egui::Panel::bottom("status")
-            .frame(status_frame)
-            .show(ui, |ui| match &self.status {
-                Status::Idle => {
-                    ui.label("Ready");
-                }
-                Status::Busy(what) => {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(14.0));
-                        ui.label(*what);
-                    });
-                }
-                Status::Info(text) => {
-                    ui.label(text);
-                }
-                Status::Error(text) => {
-                    ui.colored_label(egui::Color32::LIGHT_RED, text);
-                }
-            });
-
         if !self.connected {
+            // Inset from the edges: the window's bottom corners are rounded and would clip the text.
+            self.status_bar(ui, 18);
             self.launcher_screen(ui);
             return;
         }
-        // The toolbar is the title bar, so it goes first, above the connection and lost-connection bars.
-        self.toolbar(ui);
+        // The sidebar runs the full height (the traffic lights sit on it), and the title bar with
+        // the tabs, the panels on the right and the status line belong to the work area beside it.
+        if self.sidebar_open {
+            self.workspace_sidebar(ui);
+        }
+        self.status_bar(ui, if self.sidebar_open { 12 } else { 18 });
+        self.top_bar(ui);
         self.connection_bar(ui);
         self.lost_bar(ui);
-        if self.sidebar_open {
-            egui::Panel::left("side")
-                .default_size(260.0)
-                .show(ui, |ui| self.sidebar(ui));
-        }
 
         self.confirm_window(ui.ctx());
         self.column_window(ui.ctx());
 
-        if self.details_open {
-            egui::Panel::right("details")
+        if let Some(side) = self.side {
+            egui::Panel::right("side")
                 .default_size(300.0)
-                .min_size(200.0)
-                .show(ui, |ui| self.details_panel(ui));
+                .min_size(220.0)
+                .show(ui, |ui| match side {
+                    Side::Schema => self.schema_panel(ui),
+                    Side::Details => self.details_panel(ui),
+                    Side::Changes => self.changes_panel(ui),
+                });
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            self.tab_strip(ui);
             if self.console.open {
                 egui::Panel::bottom("console")
                     .resizable(true)

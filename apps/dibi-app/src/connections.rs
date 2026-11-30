@@ -259,7 +259,28 @@ impl Launcher {
     /// The sidebar: the saved connections, always on screen (next to the list, the picker and the form).
     pub fn sidebar(&mut self, ui: &mut egui::Ui, busy: bool, open: &mut bool) -> Option<Request> {
         let keyboard = matches!(self.screen, Screen::List);
-        let action = welcome::sidebar(ui, &self.store, &mut self.list, busy, keyboard, open)?;
+        let action = welcome::sidebar(ui, &self.store, &mut self.list, busy, keyboard, open, None)?;
+        self.run_list(action)
+    }
+
+    /// The same list beside an open connection (`active` is its name): a double-click asks to switch to
+    /// another one. The keyboard is left to the workspace, so arrows and Enter never switch by accident.
+    pub fn workspace_sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        busy: bool,
+        open: &mut bool,
+        active: &str,
+    ) -> Option<Request> {
+        let action = welcome::sidebar(
+            ui,
+            &self.store,
+            &mut self.list,
+            busy,
+            false,
+            open,
+            Some(active),
+        )?;
         self.run_list(action)
     }
 
